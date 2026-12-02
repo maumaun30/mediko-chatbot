@@ -58,7 +58,9 @@ export function createOfflineSender(d = {}) {
       return
     }
     const link = `${base}${base.includes('?') ? '&' : '?'}mdk_chat=${token}`
-    const ok = await post('offline_reply', { sessionId, name: s.customer_name ?? null, email: s.customer_email, messages, link })
+    // Signed-in store customers (customer:<Shopify id>) also get an app push from Gateway.
+    const customerKey = /^customer:\d{1,20}$/.test(s.channel_user_id || '') ? s.channel_user_id : undefined
+    const ok = await post('offline_reply', { sessionId, name: s.customer_name ?? null, email: s.customer_email, messages, link, ...(customerKey && { customerKey }) })
     if (ok) await markEmailed(sessionId, now())
   }
 }

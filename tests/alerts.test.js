@@ -178,6 +178,15 @@ test('offline sender posts offline_reply with link and marks emailed', async () 
   assert.deepEqual(c.emailed, ['s1'])
 })
 
+test('offline sender adds customerKey for signed-in store customers only', async () => {
+  const signed = senderDeps({ getSession: async () => ({ id: 's1', customer_name: 'N', customer_email: 'e@x.ph', channel_user_id: 'customer:123' }) })
+  await createOfflineSender(signed.deps)('s1')
+  assert.equal(signed.c.posts[0][1].customerKey, 'customer:123')
+  const other = senderDeps({ getSession: async () => ({ id: 's1', customer_name: 'N', customer_email: 'e@x.ph', channel_user_id: '639171234567' }) })
+  await createOfflineSender(other.deps)('s1')
+  assert.equal('customerKey' in other.c.posts[0][1], false)
+})
+
 test('offline sender skips: no email, no messages, signChatLink throws, post fails', async () => {
   for (const over of [
     { getSession: async () => ({ id: 's1', customer_email: null }) },
