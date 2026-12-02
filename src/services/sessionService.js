@@ -113,6 +113,35 @@ export async function findOrCreateSessionByChannelUser({ channel, channelUserId 
   return createSession({ channel, channelUserId })
 }
 
+/**
+ * A signed-in store customer's one conversation (the same in the app and on
+ * the website): found by channel_user_id = 'customer:<id>', created on first
+ * use. Their current name, email and phone are copied onto it each time.
+ * @returns {Promise<string>} sessionId
+ */
+export async function findOrCreateCustomerSession({ customerKey, name, email, phone, metadata }, { run = query, one = queryOne } = {}) {
+  const existing = await one(
+    `SELECT id FROM chat_sessions WHERE channel = 'widget' AND channel_user_id = ?
+     ORDER BY created_at ASC LIMIT 1`,
+    [customerKey]
+  )
+  if (existing?.id) {
+    await run(
+      `UPDATE chat_sessions SET
+         customer_name  = COALESCE(NULLIF(?, ''), customer_name),
+         customer_email = COALESCE(NULLIF(?, ''), customer_email),
+         customer_phone = COALESCE(NULLIF(?, ''), customer_phone)
+       WHERE id = ?`,
+      [name || '', email || '', phone || '', existing.id]
+    )
+    return existing.id
+  }
+  return createSession({
+    channel: 'widget', channelUserId: customerKey,
+    customerName: name || null, customerEmail: email || null, customerPhone: phone || null, metadata
+  })
+}
+
 // ── Session reads ────────────────────────────────────────────
 
 export async function sessionExists(sessionId) {
