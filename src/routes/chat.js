@@ -1,9 +1,9 @@
-import { createSession, sessionExists, loadHistory, saveMessagePair, getFullHistory, recordCustomerMessage, getSession, markCustomerSeen } from '../services/sessionService.js'
+import { createSession, findOrCreateCustomerSession, sessionExists, loadHistory, saveMessagePair, getFullHistory, recordCustomerMessage, getSession, markCustomerSeen } from '../services/sessionService.js'
 import { isWithinBusinessHours, getBusinessHours, getAwayMessage, getWidgetTexts, aiEnabled, nextOpenAt } from '../services/settingsService.js'
 import { publicSchedule, isOpenAt } from '../services/hours.js'
 import { lookupOrderStatus, createAttemptLimiter } from '../services/orderLookup.js'
 import { normalizePhMobile } from '../services/phone.js'
-import { verifyChatLink } from '../services/agentAuth.js'
+import { verifyChatLink, verifyCustomerTicket, bearerFrom } from '../services/agentAuth.js'
 import { corsOriginFor } from '../plugins/security.js'
 import { hooks } from '../services/chatEvents.js'
 import { processMessage } from '../services/conversationManager.js'
@@ -124,6 +124,25 @@ export default async function chatRoutes(fastify, opts = {}) {
       channel: 'widget', customerName: customerName.trim(), customerEmail, customerPhone: phone, metadata
     })
     return reply.status(201).send({ sessionId })
+  })
+
+
+  // POST /api/chat/customer-session - a signed-in store customer's one chat.
+  // Authorization: Bearer <ticket from the gateway> (it checked who they are).
+  // No form: name/email/phone come from the ticket. Same session in the app
+  // and on the website, kept for good (staff closing it doesn't start a new one).
+  const findCustomerSession = opts.findOrCreateCustomerSession || findOrCreateCustomerSession
+  fastify.post('/customer-session', {
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } }
+  }, async (request, reply) => {
+    const ticket = verifyCustomerTicket(bearerFrom(request.headers.authorization))
+    if (!ticket) return reply.status(401).send({ error: 'Please sign in again to chat.' })
+    const phone = ticket.phone ? normalizePhMobile(ticket.phone) : null
+    const source = request.body && typeof request.body.source === 'string' ? request.body.source.slice(0, 20) : 'widget'
+    const sessionId = await findCustomerSession({
+      customerKey: ticket.customerKey, name: ticket.name, email: ticket.email, phone, metadata: { source, signedIn: true }
+    })
+    return reply.send({ sessionId })
   })
 
 

@@ -26,6 +26,32 @@ export function verifyAgentToken(token, secret = process.env.CHAT_AGENT_SECRET) 
   }
 }
 
+// Signed-in store customers: the gateway checks who they are (app sign-in
+// token, or Shopify's app proxy on the website) and hands them a short ticket.
+const CUSTOMER_AUDIENCE = 'mediko-chat-customer'
+const CUSTOMER_SUB = /^customer:\d{1,20}$/
+const MAX_TICKET_LIFE_S = 10 * 60
+
+const clip = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
+
+/**
+ * A gateway-issued customer chat ticket → { customerKey, name, email, phone },
+ * or null. customerKey is 'customer:<Shopify customer id>'.
+ */
+export function verifyCustomerTicket(token, secret = process.env.CHAT_AGENT_SECRET) {
+  const key = usable(secret)
+  if (!key || typeof token !== 'string' || !token) return null
+  try {
+    const p = jwt.verify(token, key, { algorithms: ['HS256'], issuer: ISSUER, audience: CUSTOMER_AUDIENCE })
+    if (!p || typeof p.exp !== 'number' || typeof p.iat !== 'number') return null
+    if (p.exp - p.iat > MAX_TICKET_LIFE_S) return null
+    if (typeof p.sub !== 'string' || !CUSTOMER_SUB.test(p.sub)) return null
+    return { customerKey: p.sub, name: clip(p.name, 100), email: clip(p.email, 255), phone: clip(p.phone, 20) }
+  } catch {
+    return null
+  }
+}
+
 export function bearerFrom(header) {
   if (typeof header !== 'string') return null
   const m = /^Bearer\s+(\S+)$/i.exec(header.trim())
