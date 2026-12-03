@@ -1,4 +1,4 @@
-import { createSession, findOrCreateCustomerSession, sessionExists, loadHistory, saveMessagePair, getFullHistory, recordCustomerMessage, getSession, markCustomerSeen } from '../services/sessionService.js'
+import { createSession, findOrCreateCustomerSession, findSessionPhoto, sessionExists, loadHistory, saveMessagePair, getFullHistory, recordCustomerMessage, getSession, markCustomerSeen } from '../services/sessionService.js'
 import { isWithinBusinessHours, getBusinessHours, getAwayMessage, getWidgetTexts, aiEnabled, nextOpenAt } from '../services/settingsService.js'
 import { publicSchedule, isOpenAt } from '../services/hours.js'
 import { lookupOrderStatus, createAttemptLimiter } from '../services/orderLookup.js'
@@ -13,6 +13,7 @@ import { fromWidgetRequest } from '../channels/widgetAdapter.js'
 import { subscribeWidget, unsubscribeWidget, notifySessionUpdated } from '../services/agentService.js'
 import { spamCheck, consumeAiQuota, throttleMessage } from '../services/aiRateLimit.js'
 import { maskId } from '../services/redact.js'
+import { decodeBase64Image, MAX_PHOTO_BYTES, readPhoto, savePhoto } from '../services/photoStore.js'
 
 // Open an SSE stream with the right CORS header (reply.raw bypasses @fastify/cors).
 function openSSE(request, reply) {
@@ -174,6 +175,59 @@ export default async function chatRoutes(fastify, opts = {}) {
     return reply.send({ message: saved, away: online ? null : await getAwayMessage() })
   })
 
+
+  // POST /api/chat/photo - a customer photo (base64 JPEG/PNG/WebP, max 6 MB)
+  // as its own chat message. Stored privately (photoStore.js); agents see it in
+  // Gateway, the customer through GET /photo/:id with their session id.
+  const PHOTO_TEXT = 'Sent a photo'
+  fastify.post('/photo', {
+    bodyLimit: Math.ceil(MAX_PHOTO_BYTES * 1.4) + 4096,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    schema: { body: { type: 'object', required: ['sessionId', 'data'], properties: {
+      sessionId: { type: 'string', format: 'uuid' },
+      data: { type: 'string', minLength: 16 },
+      caption: { type: 'string', maxLength: 500 }
+    } } }
+  }, async (request, reply) => {
+    const { sessionId, data, caption } = request.body
+    if (!(await sessionExists(sessionId))) return reply.status(404).send({ error: 'Session not found. Please refresh the page.' })
+    const buf = decodeBase64Image(data)
+    if (!buf) return reply.status(400).send({ error: 'That photo could not be read.' })
+    let saved
+    try {
+      saved = await savePhoto(buf)
+    } catch (err) {
+      if (err.statusCode === 400) return reply.status(400).send({ error: err.message })
+      throw err
+    }
+    const text = (caption || '').trim() || PHOTO_TEXT
+    const { message, isFirst } = await recordCustomerMessage(sessionId, text, { image: { id: saved.id, ext: saved.ext } })
+    try {
+      const session = await getSession(sessionId)
+      if (session) await hooks.onCustomerMessage(session, message, isFirst)
+    } catch (err) {
+      fastify.log.error({ err: err.message, sessionId: maskId(sessionId) }, 'onCustomerMessage hook failed (photo)')
+    }
+    return reply.send({ message })
+  })
+
+  // GET /api/chat/photo/:id?sessionId= - a photo from this customer's own chat.
+  fastify.get('/photo/:id', {
+    schema: {
+      params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } },
+      querystring: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string', format: 'uuid' } } }
+    }
+  }, async (request, reply) => {
+    const meta = await findSessionPhoto(request.query.sessionId, request.params.id)
+    const photo = meta && (await readPhoto(meta.id, meta.ext))
+    if (!photo) return reply.status(404).send({ error: 'Photo not found' })
+    return reply
+      .header('Content-Type', photo.mime)
+      .header('Cache-Control', 'private, max-age=86400')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .send(photo.body)
+  })
 
   // POST /api/chat/order-status - "Track my order" (no chat session needed).
   // Relayed to Gateway, which answers only when the email/mobile matches the

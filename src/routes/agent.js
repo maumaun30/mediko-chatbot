@@ -7,6 +7,7 @@ import * as realSessions from '../services/sessionService.js'
 import * as realSettings from '../services/settingsService.js'
 import { isOnline as presenceIsOnline } from '../services/agentService.js'
 import { toConversation } from '../services/conversationView.js'
+import { readPhoto } from '../services/photoStore.js'
 
 const { stripAgentPrefix } = realSessions
 
@@ -57,6 +58,21 @@ export default async function agentRoutes(fastify, opts = {}) {
   }, async (request) => {
     const rows = await sessions.listConversations(request.query)
     return { conversations: rows.map(r => toConversation(r, isOnline(r.id))) }
+  })
+
+  // A customer photo from any chat (agents only; Gateway shows it as a blob).
+  fastify.get('/photo/:id', {
+    schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } } }
+  }, async (request, reply) => {
+    const meta = await (sessions.findPhoto || realSessions.findPhoto)(request.params.id)
+    const photo = meta && (await readPhoto(meta.id, meta.ext))
+    if (!photo) return reply.status(404).send({ error: 'Photo not found' })
+    return reply
+      .header('Content-Type', photo.mime)
+      .header('Cache-Control', 'private, max-age=86400')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .send(photo.body)
   })
 
   fastify.get('/conversations/:id', async (request, reply) => {

@@ -2,3 +2,5 @@
 
 /node_modules
 /logs
+# Customer chat photos (private, kept across deploys)
+uploads/
