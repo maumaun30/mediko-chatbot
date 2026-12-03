@@ -41,7 +41,7 @@ export async function markSeen(sessionId) {
 export function messageFromRow({ meta, ...row }) {
   let m = meta
   if (typeof m === 'string') { try { m = JSON.parse(m) } catch { m = null } }
-  return { ...row, preview: m?.preview ?? null, hidePreview: m?.hidePreview === true }
+  return { ...row, preview: m?.preview ?? null, hidePreview: m?.hidePreview === true, image: m?.image ? { id: m.image.id } : null }
 }
 
 export function isUnanswered({ status, last_customer_at, last_agent_at } = {}) {
@@ -142,6 +142,31 @@ export async function findOrCreateCustomerSession({ customerKey, name, email, ph
   })
 }
 
+/** The stored photo meta { id, ext } of a message in a session, or null. */
+export async function findSessionPhoto(sessionId, photoId) {
+  const rows = await query(
+    `SELECT meta FROM chat_messages WHERE session_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(meta, '$.image.id')) = ? LIMIT 1`,
+    [sessionId, photoId]
+  )
+  return photoMeta(rows[0])
+}
+
+/** The stored photo meta { id, ext } by photo id (any session; agents only), or null. */
+export async function findPhoto(photoId) {
+  const rows = await query(
+    `SELECT meta FROM chat_messages WHERE JSON_UNQUOTE(JSON_EXTRACT(meta, '$.image.id')) = ? LIMIT 1`,
+    [photoId]
+  )
+  return photoMeta(rows[0])
+}
+
+function photoMeta(row) {
+  if (!row) return null
+  let m = row.meta
+  if (typeof m === 'string') { try { m = JSON.parse(m) } catch { m = null } }
+  return m?.image?.id && m.image.ext ? { id: m.image.id, ext: m.image.ext } : null
+}
+
 // ── Session reads ────────────────────────────────────────────
 
 export async function sessionExists(sessionId) {
@@ -240,7 +265,7 @@ async function insertMessage(sessionId, role, content, at, meta = null) {
     `INSERT INTO chat_messages (id, session_id, role, content, created_at, meta) VALUES (?, ?, ?, ?, ?, ?)`,
     [id, sessionId, role, content, at, meta ? JSON.stringify(meta) : null]
   )
-  return { id, role, content, created_at: dbTimeString(at), preview: meta?.preview ?? null, hidePreview: meta?.hidePreview === true }
+  return { id, role, content, created_at: dbTimeString(at), preview: meta?.preview ?? null, hidePreview: meta?.hidePreview === true, image: meta?.image ? { id: meta.image.id } : null }
 }
 
 /**
@@ -251,13 +276,14 @@ async function insertMessage(sessionId, role, content, at, meta = null) {
  * @param {object} [opts]
  * @param {boolean} [opts.hidePreview] customer removed the link preview card (agents don't show it either)
  */
-export async function recordCustomerMessage(sessionId, text, { hidePreview = false } = {}) {
+export async function recordCustomerMessage(sessionId, text, { hidePreview = false, image = null } = {}) {
   const prior = await queryOne(
     `SELECT COUNT(*) AS n FROM chat_messages WHERE session_id = ? AND role = 'user'`,
     [sessionId]
   )
   const now = new Date()
-  const message = await insertMessage(sessionId, 'user', text, now, hidePreview ? { hidePreview: true } : null)
+  const meta = image ? { image } : hidePreview ? { hidePreview: true } : null
+  const message = await insertMessage(sessionId, 'user', text, now, meta)
   await query(
     `UPDATE chat_sessions SET last_customer_at = ?, last_active = ?, status = 'open' WHERE id = ?`,
     [now, now, sessionId]

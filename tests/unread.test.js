@@ -26,9 +26,9 @@ test('getFullHistory selects meta so previews come back with history', async () 
 test('messageFromRow lifts meta.preview and drops raw meta', () => {
   const p = { url: 'https://store.mediko.ph/products/x', title: 'X' }
   assert.deepEqual(messageFromRow({ id: 1, role: 'agent', content: 'hi', created_at: 't', meta: { preview: p } }),
-    { id: 1, role: 'agent', content: 'hi', created_at: 't', preview: p, hidePreview: false })
+    { id: 1, role: 'agent', content: 'hi', created_at: 't', preview: p, hidePreview: false, image: null })
   assert.deepEqual(messageFromRow({ id: 2, role: 'user', content: 'yo', created_at: 't', meta: null }),
-    { id: 2, role: 'user', content: 'yo', created_at: 't', preview: null, hidePreview: false })
+    { id: 2, role: 'user', content: 'yo', created_at: 't', preview: null, hidePreview: false, image: null })
   assert.equal(messageFromRow({ id: 3, role: 'agent', content: 'z', created_at: 't', meta: '{"preview":{"url":"u","title":"T"}}' }).preview.title, 'T')
 })
 
